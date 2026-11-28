@@ -101,6 +101,19 @@ impl AdjustableDpiFeature {
 
         Ok(())
     }
+
+    /// Sets the sensor DPI using a long report on devices that reject a short write.
+    pub async fn set_sensor_dpi_long(
+        &self,
+        sensor_index: u8,
+        dpi: u16,
+    ) -> Result<(), Hidpp20Error> {
+        let [dpi_hi, dpi_lo] = dpi.to_be_bytes();
+        let mut args = [0; 16];
+        args[..3].copy_from_slice(&[sensor_index, dpi_hi, dpi_lo]);
+        self.endpoint.call_long(3, args).await?;
+        Ok(())
+    }
 }
 
 fn parse_dpi_list_payload(bytes: &[u8]) -> Result<Vec<u16>, Hidpp20Error> {

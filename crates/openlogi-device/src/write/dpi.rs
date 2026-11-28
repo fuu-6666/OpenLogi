@@ -136,9 +136,12 @@ impl DpiFeature {
     }
 
     /// Sets [`SENSOR`]'s DPI.
-    async fn set_dpi(&self, dpi: Dpi) -> Result<(), Hidpp20Error> {
+    async fn set_dpi(&self, dpi: Dpi, long_report: bool) -> Result<(), Hidpp20Error> {
         let dpi = dpi.into();
         match self {
+            Self::Adjustable { feature, .. } if long_report => {
+                feature.set_sensor_dpi_long(SENSOR, dpi).await
+            }
             Self::Adjustable { feature, .. } => feature.set_sensor_dpi(SENSOR, dpi).await,
             Self::Extended(feature) => {
                 // `setSensorDpiParameters` writes DPI X, DPI Y and lift-off
@@ -372,7 +375,13 @@ async fn set_dpi_target_on_channel(
     if !supported.contains(dpi) {
         return Err(WriteError::DpiUnsupported { requested: dpi });
     }
-    feature.set_dpi(dpi).await.map_err(write_error)?;
+    // On the wired G502 X the sensor accepts the same 0x2201 write in a
+    // long report that it rejects in the short report.
+    let long_report = channel.product_id == 0xc099;
+    feature
+        .set_dpi(dpi, long_report)
+        .await
+        .map_err(write_error)?;
     // Read back to confirm the firmware accepted the value. A mismatch is a
     // silent failure mode that's otherwise invisible — a device in a low-power
     // state can ACK the write yet keep the old value. A single re-write
@@ -388,7 +397,10 @@ async fn set_dpi_target_on_channel(
         debug!(index, %dpi, "wrote DPI (verified)");
         return Ok(Some(dpi));
     }
-    feature.set_dpi(dpi).await.map_err(write_error)?;
+    feature
+        .set_dpi(dpi, long_report)
+        .await
+        .map_err(write_error)?;
     match feature.current_dpi().await {
         Ok(retried) if retried == dpi => {
             tracing::info!(

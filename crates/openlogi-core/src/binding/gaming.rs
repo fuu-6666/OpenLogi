@@ -89,6 +89,25 @@ pub const G502_LIGHTSPEED: GamingLayout = GamingLayout {
     stock_dpi_presets: &[400, 800, 1600, 3200, 6400],
 };
 
+/// Wired G502 X (USB `0xc099`), with the slot order measured in #1350.
+pub const G502_X_WIRED: GamingLayout = GamingLayout {
+    model_keys: &["0c099"],
+    slots: &[
+        Slot::native(ButtonId::LeftClick),
+        Slot::native(ButtonId::RightClick),
+        Slot::native(ButtonId::MiddleClick),
+        Slot::native(ButtonId::Back),
+        Slot::stock(ButtonId::G6, Action::DpiShift),
+        Slot::native(ButtonId::Forward),
+        Slot::silent(ButtonId::WheelTiltLeft),
+        Slot::silent(ButtonId::WheelTiltRight),
+        Slot::stock(ButtonId::G9, Action::None),
+        Slot::stock(ButtonId::G8, Action::NextDpiPreset),
+        Slot::stock(ButtonId::G7, Action::PreviousDpiPreset),
+    ],
+    stock_dpi_presets: &[800, 1200, 1600, 2400, 3200],
+};
+
 /// G903 LIGHTSPEED (wpid `0x4087`), dumped in #2178. Ambidextrous: the left
 /// side pair is Back and Forward, the right side pair is G6 and G7, and the
 /// DPI keys are G8 (down, left) and G9 (up, right). Slot 11 never reports.
@@ -129,7 +148,7 @@ pub const STANDARD_BUTTONS: GamingLayout = GamingLayout {
     stock_dpi_presets: &[],
 };
 
-const LAYOUTS: &[&GamingLayout] = &[&G502_LIGHTSPEED, &G903_LIGHTSPEED];
+const LAYOUTS: &[&GamingLayout] = &[&G502_LIGHTSPEED, &G502_X_WIRED, &G903_LIGHTSPEED];
 
 /// Whether a device is a G-series mouse, and which buttons it offers. The
 /// agent, the tabs and the Buttons panel all ask this one verdict.
@@ -288,6 +307,36 @@ mod tests {
                 "extended model id {extended_model_id}"
             );
         }
+    }
+
+    #[test]
+    fn g502_x_wired_slots_match_the_hardware_dump() {
+        use crate::device::{DeviceModelInfo, DeviceTransports};
+
+        let model = DeviceModelInfo {
+            entity_count: 2,
+            serial_number: None,
+            unit_id: [0; 4],
+            transports: DeviceTransports {
+                usb: true,
+                equad: false,
+                btle: false,
+                bluetooth: false,
+            },
+            model_ids: [0xc099, 0, 0],
+            extended_model_id: 0,
+        };
+        let layout = GamingLayout::for_model_key(&model.model_key()).unwrap();
+        assert_eq!(layout.slot_of(ButtonId::Back), Some(3));
+        assert_eq!(layout.slot_of(ButtonId::G6), Some(4));
+        assert_eq!(layout.slot_of(ButtonId::Forward), Some(5));
+        assert_eq!(layout.slot_of(ButtonId::WheelTiltLeft), Some(6));
+        assert_eq!(layout.slot_of(ButtonId::WheelTiltRight), Some(7));
+        assert_eq!(layout.slot_of(ButtonId::G9), Some(8));
+        assert_eq!(layout.slot_of(ButtonId::G8), Some(9));
+        assert_eq!(layout.slot_of(ButtonId::G7), Some(10));
+        assert!(layout.needs_host_mode(ButtonId::G6));
+        assert!(!layout.needs_host_mode(ButtonId::Forward));
     }
 
     #[test]

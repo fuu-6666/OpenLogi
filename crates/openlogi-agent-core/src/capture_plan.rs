@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use openlogi_core::binding::{
-    Action, Binding, ButtonId, GamingLayout, GestureDirection, default_binding,
+    Action, Binding, ButtonId, G502_X_WIRED, GamingLayout, GestureDirection, default_binding,
 };
 use openlogi_core::bindings::{button_bindings_for, hidpp_gesture_maps_for, oshook_gestures_for};
 use openlogi_core::config::{Config, MomentumScrolling, OnboardMemory, ThumbwheelSensitivity};
@@ -114,12 +114,26 @@ impl DeviceCapturePlan {
             None => None,
             Some(OnboardMemory::Profile(index)) => Some(OnboardTarget::Profile(index)),
             Some(OnboardMemory::Off) => layout.map(|layout| {
+                // On the wired G502 X, keep plain side buttons assigned to the
+                // spy across app changes. Otherwise switching between a native
+                // side action and an override tears down the whole host session.
+                let stable_side_capture = |button: ButtonId| {
+                    layout == &G502_X_WIRED
+                        && matches!(button, ButtonId::Back | ButtonId::Forward)
+                        && may_capture(button)
+                        && !keeps_gestures(button)
+                };
+                self.target
+                    .spec
+                    .divert_buttons
+                    .retain(|&(_, button)| !stable_side_capture(button));
                 let diverted = &self.target.spec.divert_buttons;
                 OnboardTarget::Host(HostMode {
                     slots: layout
                         .buttons()
                         .map(|button| {
                             let captured = layout.needs_host_mode(button)
+                                || stable_side_capture(button)
                                 || (shift
                                     && may_capture(button)
                                     && !keeps_gestures(button)
@@ -564,6 +578,35 @@ mod tests {
             Some(OnboardTarget::Host(host)) => Some(host.slots.clone()),
             _ => None,
         }
+    }
+
+    #[test]
+    fn wired_g502_x_keeps_its_side_button_capture_across_app_changes() {
+        let key = "g502-x";
+        let app = "exe:plasticity.exe";
+        let mut config = Config::default();
+        config.set_onboard_memory(key, Some(OnboardMemory::Off));
+        config.set_per_app_binding(key, app, ButtonId::Forward, Some(Action::Copy));
+        let plan = |app| {
+            plan_for_device(&config, key, route(), app, 0, true)
+                .with_onboard(&config, Some(&G502_X_WIRED))
+        };
+        let default = plan(None);
+        let application = plan(Some(app));
+        assert_eq!(default.target, application.target);
+        assert!(
+            host_slots(&application)
+                .unwrap()
+                .contains(&(ButtonId::Forward, SlotRoute::Captured))
+        );
+        assert_eq!(
+            default.dispatch.bindings[&ButtonId::Forward].click_action(),
+            Action::MouseForward
+        );
+        assert_eq!(
+            application.dispatch.bindings[&ButtonId::Forward].click_action(),
+            Action::Copy
+        );
     }
 
     #[test]
