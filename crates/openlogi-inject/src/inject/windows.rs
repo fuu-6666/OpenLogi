@@ -11,10 +11,10 @@ use std::sync::{LazyLock, Mutex};
 use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT,
-    KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, MOUSEEVENTF_HWHEEL, MOUSEEVENTF_LEFTDOWN,
-    MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP, MOUSEEVENTF_RIGHTDOWN,
-    MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_WHEEL, MOUSEEVENTF_XDOWN, MOUSEEVENTF_XUP, MOUSEINPUT,
-    SendInput,
+    KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_SCANCODE, MOUSEEVENTF_HWHEEL,
+    MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP,
+    MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_WHEEL, MOUSEEVENTF_XDOWN,
+    MOUSEEVENTF_XUP, MOUSEINPUT, SendInput,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{XBUTTON1, XBUTTON2};
 
@@ -105,6 +105,15 @@ impl Key {
     /// Preserve keypad Enter's E0 prefix before the usage is lost: its
     /// virtual key and scan code alone identify the main Return key.
     fn for_usage(usage: KeyboardUsage, layout: ForegroundLayout) -> Option<Self> {
+        if usage.code() == 0x89 {
+            // JIS International3 is distinct from the ordinary backslash key.
+            // Windows identifies it by the make scan code 0x7D.
+            return Some(Self {
+                vk: 0,
+                scan: 0x7d,
+                extended: false,
+            });
+        }
         let vk = super::hid_usage_to_windows(usage.code())?;
         let mut key = Self::for_vk(vk, layout);
         key.extended |= usage.code() == 0x58;
@@ -628,6 +637,9 @@ fn key_input(key: Key, key_up: bool) -> INPUT {
     if key.extended {
         flags |= KEYEVENTF_EXTENDEDKEY;
     }
+    if key.vk == 0 {
+        flags |= KEYEVENTF_SCANCODE;
+    }
     // Without `KEYEVENTF_SCANCODE`, Windows posts `wVk` and hands `wScan` to
     // the receiving window in the message's `lParam`, so the scan code
     // changes only what an app that reads it sees.
@@ -689,6 +701,18 @@ mod tests {
             .parse::<KeyCombo>()
             .expect("test key must be valid")
             .key()
+    }
+
+    #[test]
+    fn japanese_yen_uses_the_physical_scan_code_on_both_edges() {
+        let key = Key::for_usage(usage("IntlYen"), ForegroundLayout::current()).unwrap();
+        for (key_up, extra) in [(false, 0), (true, KEYEVENTF_KEYUP)] {
+            let input = key_input(key, key_up);
+            // SAFETY: key_input creates an INPUT_KEYBOARD with the ki field set.
+            let key = unsafe { input.Anonymous.ki };
+            assert_eq!((key.wVk, key.wScan), (0, 0x7d));
+            assert_eq!(key.dwFlags, super::KEYEVENTF_SCANCODE | extra);
+        }
     }
 
     #[test]

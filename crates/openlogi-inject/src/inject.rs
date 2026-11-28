@@ -1525,8 +1525,8 @@ mod tests {
         assert_eq!(hid_usage_to_windows(0xff), None);
     }
 
-    /// Every key a custom shortcut can name has a Windows virtual key, or the
-    /// Windows backend drops the binding instead of pressing it.
+    /// Every shortcut usage except the JIS scan-code-only key has a Windows
+    /// virtual key, or the backend drops the binding instead of pressing it.
     #[test]
     fn every_shortcut_usage_has_a_windows_virtual_key() {
         use openlogi_core::binding::KeyboardUsage;
@@ -1534,7 +1534,7 @@ mod tests {
         use super::hid_usage_to_windows;
 
         for code in 0..=u8::MAX {
-            if KeyboardUsage::try_new(code).is_ok() {
+            if code != 0x89 && KeyboardUsage::try_new(code).is_ok() {
                 assert!(
                     hid_usage_to_windows(code).is_some(),
                     "usage {code:#04x} has no Windows virtual key"

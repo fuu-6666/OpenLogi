@@ -550,7 +550,7 @@ const KEY_CAPABILITIES: &[KeyCode] = &[
     KeyCode::KEY_MINUS,      KeyCode::KEY_EQUAL,   KeyCode::KEY_LEFTBRACE,
     KeyCode::KEY_RIGHTBRACE, KeyCode::KEY_BACKSLASH, KeyCode::KEY_SEMICOLON,
     KeyCode::KEY_APOSTROPHE, KeyCode::KEY_GRAVE,   KeyCode::KEY_COMMA,
-    KeyCode::KEY_DOT,        KeyCode::KEY_SLASH,
+    KeyCode::KEY_DOT,        KeyCode::KEY_SLASH,     KeyCode::KEY_YEN,
     // Navigation / editing
     KeyCode::KEY_LEFT,  KeyCode::KEY_RIGHT, KeyCode::KEY_UP,       KeyCode::KEY_DOWN,
     KeyCode::KEY_HOME,  KeyCode::KEY_END,   KeyCode::KEY_PAGEUP,   KeyCode::KEY_PAGEDOWN,
@@ -897,6 +897,7 @@ fn hid_usage_to_linux(usage: u8) -> Option<KeyCode> {
         0x2f => Some(KeyCode::KEY_LEFTBRACE),
         0x30 => Some(KeyCode::KEY_RIGHTBRACE),
         0x31 => Some(KeyCode::KEY_BACKSLASH),
+        0x89 => Some(KeyCode::KEY_YEN),
         0x33 => Some(KeyCode::KEY_SEMICOLON),
         0x34 => Some(KeyCode::KEY_APOSTROPHE),
         0x35 => Some(KeyCode::KEY_GRAVE),

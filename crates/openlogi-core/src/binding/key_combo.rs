@@ -97,6 +97,7 @@ impl KeyboardUsage {
             0x63 => "NumpadDecimal".to_string(),
             0x67 => "NumpadEquals".to_string(),
             0x68..=0x6f => format!("F{}", code - 0x68 + 13),
+            0x89 => "IntlYen".to_string(),
             _ => format!("Usage 0x{code:02X}"),
         }
     }
@@ -114,7 +115,7 @@ pub struct KeyboardUsageError(pub u8);
 const fn validate_keyboard_usage(value: &u8) -> Result<(), KeyboardUsageError> {
     if matches!(
         value,
-        0x04..=0x31 | 0x33..=0x38 | 0x3a..=0x46 | 0x49..=0x52 | 0x54..=0x63 | 0x67..=0x6f
+        0x04..=0x31 | 0x33..=0x38 | 0x3a..=0x46 | 0x49..=0x52 | 0x54..=0x63 | 0x67..=0x6f | 0x89
     ) {
         Ok(())
     } else {
@@ -379,6 +380,7 @@ fn parse_key(token: &str) -> Result<KeyboardUsage, KeyComboParseError> {
             "left" => 0x50,
             "down" => 0x51,
             "up" => 0x52,
+            "intlyen" => 0x89,
             _ => return Err(KeyComboParseError::UnknownToken(token.to_string())),
         }
     };
@@ -388,6 +390,15 @@ fn parse_key(token: &str) -> Result<KeyboardUsage, KeyComboParseError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn japanese_yen_keeps_its_distinct_usage() {
+        let yen = "IntlYen".parse::<KeyCombo>().unwrap();
+        assert_eq!(yen.key().code(), 0x89);
+        assert_eq!(yen.rendered_label(), "IntlYen");
+        assert_eq!(yen.key().ascii_char(), None);
+        assert_eq!("\\".parse::<KeyCombo>().unwrap().key().code(), 0x31);
+    }
 
     #[test]
     fn ascii_char_names_the_character_a_layout_can_move() {
