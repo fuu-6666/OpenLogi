@@ -2,7 +2,7 @@
 
 use crate::ui::theme::FocusRingStyle as _;
 use gpui::{
-    App, Entity, InteractiveElement, IntoElement, ParentElement, RenderOnce, Role,
+    App, Entity, InteractiveElement, IntoElement, ParentElement, RenderOnce, Role, ScrollHandle,
     StatefulInteractiveElement as _, Styled, Window, div, img, prelude::FluentBuilder as _, px,
 };
 use gpui_kit::base::Button as BaseButton;
@@ -11,6 +11,7 @@ use gpui_kit::component::{
     button::ButtonVariants as _,
     h_flex,
     menu::{DropdownMenu as _, PopupMenuItem},
+    scroll::{Scrollbar, ScrollbarMode},
     spinner::Spinner,
 };
 
@@ -53,26 +54,45 @@ impl ProfileScopeShell {
 }
 
 impl RenderOnce for ProfileScopeShell {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let pal = theme::palette(cx);
-        profile_scope_content(self, pal)
+        let selected = self.model.editing_app.as_deref().and_then(|app| {
+            self.model
+                .profiles
+                .iter()
+                .position(|profile| profile.app == app)
+        });
+        let target = (
+            selected.map_or(0, |index| index + 1),
+            window.viewport_size().width,
+        );
+        let scroll_state =
+            window.use_keyed_state(format!("{}:profile-scroll", self.id_base), cx, |_, _| {
+                (None, ScrollHandle::new())
+            });
+        let (previous, scroll) = scroll_state.read(cx).clone();
+        if previous != Some(target) {
+            scroll_state.update(cx, |state, _| state.0 = Some(target));
+            // Selecting an app adds the options menu and narrows the strip.
+            // Scroll once the updated viewport has been laid out.
+            let scroll = scroll.clone();
+            window.on_next_frame(move |window, _| {
+                scroll.scroll_to_item(target.0);
+                window.refresh();
+            });
+        }
+        profile_scope_content(self, selected, &scroll, pal)
     }
 }
 
-fn profile_scope_content(shell: ProfileScopeShell, pal: Palette) -> impl IntoElement + use<> {
+fn profile_scope_content(
+    shell: ProfileScopeShell,
+    selected: Option<usize>,
+    scroll: &ScrollHandle,
+    pal: Palette,
+) -> impl IntoElement + use<> {
     let default_selected = shell.model.editing_app.is_none();
-    let selected_profile = shell
-        .model
-        .editing_app
-        .as_deref()
-        .and_then(|app| {
-            shell
-                .model
-                .profiles
-                .iter()
-                .find(|profile| profile.app == app)
-        })
-        .cloned();
+    let selected_profile = selected.map(|index| shell.model.profiles[index].clone());
     let profile_tabs = shell
         .model
         .profiles
@@ -120,27 +140,41 @@ fn profile_scope_content(shell: ProfileScopeShell, pal: Palette) -> impl IntoEle
                 .child(tr!("profiles.profile")),
         )
         .child(
-            h_flex()
-                .id(format!("{}:tabs-scroll", shell.id_base))
-                .debug_selector(move || format!("{id_base}:tabs-scroll"))
+            div()
+                .relative()
                 .flex_1()
                 .min_w_0()
-                .items_center()
-                .gap_1()
-                .overflow_x_scroll()
                 .child(
-                    profile_tab(
-                        format!("{}:default", shell.id_base),
-                        tr!("common.default"),
-                        None,
-                        default_selected,
-                        pal,
-                    )
-                    .on_click(move |_event, _window, cx| {
-                        default_actions.select(None, cx);
-                    }),
+                    h_flex()
+                        .id(format!("{id_base}:tabs-scroll"))
+                        .debug_selector(move || format!("{id_base}:tabs-scroll"))
+                        .w_full()
+                        .gap_1()
+                        .pb_2()
+                        .overflow_x_scroll()
+                        .track_scroll(scroll)
+                        .child(
+                            profile_tab(
+                                format!("{id_base}:default"),
+                                tr!("common.default"),
+                                None,
+                                default_selected,
+                                pal,
+                            )
+                            .on_click(move |_event, _window, cx| {
+                                default_actions.select(None, cx);
+                            }),
+                        )
+                        .children(profile_tabs),
                 )
-                .children(profile_tabs),
+                .child(
+                    div().absolute().inset_0().child(
+                        Scrollbar::horizontal(scroll)
+                            .id(format!("{id_base}:tabs-scrollbar"))
+                            .mode(ScrollbarMode::Always)
+                            .viewport_from_layout(),
+                    ),
+                ),
         )
         .child(add_app_popover(
             shell.id_base,
