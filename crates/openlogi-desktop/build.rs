@@ -32,6 +32,12 @@ fn main() {
     println!("cargo:rerun-if-changed=../openlogi-ui/locales");
 
     embed_windows_resources();
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows")
+        && env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc")
+    {
+        // GPUI's startup exceeds the default stack reserve in unoptimized builds.
+        println!("cargo:rustc-link-arg-bin=openlogi-desktop=/STACK:8388608");
+    }
 
     let out = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR"));
     let src_dir = locate_themes_dir();
