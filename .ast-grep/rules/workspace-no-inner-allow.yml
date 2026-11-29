@@ -1,6 +1,9 @@
 id: workspace-no-inner-allow
 language: Rust
 severity: error
+# This external crate is excluded from the Cargo workspace and retains its upstream lints.
+ignores:
+  - vendor/openlogi-async-hid/**
 message: >-
   Module-wide `#![allow(…)]` is banned. Clippy's `allow_attributes` only sees
   outer attributes, so this one goes quiet when it stops suppressing anything.
