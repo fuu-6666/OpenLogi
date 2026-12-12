@@ -14,22 +14,20 @@ This crate generally offers a simpler and more streamlined api while also suppor
 
 ## Example
 
-```rust
-use async_hid::{AccessMode, DeviceInfo, HidResult};
-use simple_logger::SimpleLogger;
+This example requires a SteelSeries Arctis Nova 7X headset.
+
+```no_run
+use async_hid::{AsyncHidRead, AsyncHidWrite, HidBackend, HidResult};
 use futures_lite::StreamExt;
 
-#[pollster::main]
-async fn main() -> HidResult<()> {
-    SimpleLogger::new().init().unwrap();
-
-    let device = DeviceInfo::enumerate()
+async fn query_headset() -> HidResult<()> {
+    let backend = HidBackend::default();
+    let mut device = backend.enumerate()
         .await?
-        //Steelseries Arctis Nova 7X headset
-        .find(|info: &DeviceInfo | info.matches(0xFFC0, 0x1, 0x1038, 0x2206))
+        .find(|info| info.matches(0xFFC0, 0x1, 0x1038, 0x2206))
         .await
         .expect("Could not find device")
-        .open(AccessMode::ReadWrite)
+        .open()
         .await?;
 
     device.write_output_report(&[0x0, 0xb0]).await?;

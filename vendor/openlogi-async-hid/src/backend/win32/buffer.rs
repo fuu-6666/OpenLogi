@@ -5,10 +5,7 @@ use std::sync::Arc;
 
 use log::{debug, error, trace, warn};
 use windows::core::HRESULT;
-use windows::Win32::Foundation::{
-    CloseHandle, ERROR_IO_INCOMPLETE, ERROR_IO_PENDING, ERROR_NOT_FOUND, HANDLE, WAIT_OBJECT_0,
-    WAIT_TIMEOUT
-};
+use windows::Win32::Foundation::{CloseHandle, ERROR_IO_INCOMPLETE, ERROR_IO_PENDING, ERROR_NOT_FOUND, HANDLE, WAIT_OBJECT_0, WAIT_TIMEOUT};
 use windows::Win32::Storage::FileSystem::{ReadFile, WriteFile};
 use windows::Win32::System::Threading::{CreateEventW, ResetEvent, WaitForSingleObject};
 use windows::Win32::System::IO::{CancelIoEx, DeviceIoControl, GetOverlappedResult, OVERLAPPED};
@@ -33,7 +30,7 @@ pub struct IoBuffer<T> {
     buffer: ManuallyDrop<Box<[u8]>>,
     overlapped: ManuallyDrop<Overlapped>,
     pending: bool,
-    _marker: PhantomData<T>
+    _marker: PhantomData<T>,
 }
 
 impl<T> Debug for IoBuffer<T> {
@@ -53,7 +50,7 @@ impl<T> IoBuffer<T> {
             buffer: ManuallyDrop::new(buffer),
             overlapped: ManuallyDrop::new(overlapped),
             pending: false,
-            _marker: PhantomData
+            _marker: PhantomData,
         })
     }
 
@@ -63,19 +60,31 @@ impl<T> IoBuffer<T> {
                 match self.get_result()? {
                     Some(size) => {
                         trace!("Completed write operation (transferred {} bytes)", size);
-                        self.pending = false;
                         return Ok(());
                     }
-                    None => self.overlapped.wait_for_completion().await?
+                    None => self.overlapped.wait_for_completion().await?,
                 }
             }
         }
         Ok(())
     }
 
+    // A dropped future can leave a kernel request alive. Its terminal error
+    // belongs to the old call, but a failed wait still blocks buffer reuse.
+    async fn finish_abandoned(&mut self) -> HidResult<()> {
+        match self.wait_for_write_to_complete().await {
+            Err(err) if self.pending => Err(err),
+            Err(err) => {
+                warn!("Abandoned HID request failed: {err}");
+                Ok(())
+            }
+            Ok(()) => Ok(()),
+        }
+    }
+
     fn start_io<F>(&mut self, operation: F) -> HidResult<()>
     where
-        F: FnOnce(&Device, &mut [u8], &mut Overlapped) -> windows::core::Result<()>
+        F: FnOnce(&Device, &mut [u8], &mut Overlapped) -> windows::core::Result<()>,
     {
         assert!(!self.pending, "I/O operation already pending");
         self.overlapped.reset_event()?;
@@ -88,7 +97,7 @@ impl<T> IoBuffer<T> {
                 self.pending = true;
             }
             // An error other than ERROR_IO_PENDING leaves no outstanding request.
-            Err(err) => return Err(err.into())
+            Err(err) => return Err(err.into()),
         }
         Ok(())
     }
@@ -97,24 +106,28 @@ impl<T> IoBuffer<T> {
         match unsafe { CancelIoEx(self.device.handle(), Some(self.overlapped.as_raw())) } {
             Ok(()) => Ok(()),
             Err(err) if err.code() == HRESULT::from_win32(ERROR_NOT_FOUND.0) => Ok(()),
-            Err(err) => Err(err.into())
+            Err(err) => Err(err.into()),
         }
     }
 
     fn get_result(&mut self) -> HidResult<Option<usize>> {
         let mut bytes_transferred = 0;
+        // SAFETY: Both the device and OVERLAPPED are alive for this request.
         let result = unsafe { GetOverlappedResult(self.device.handle(), self.overlapped.as_raw(), &mut bytes_transferred, false) };
-        match result {
-            Ok(()) => Ok(Some(bytes_transferred as usize)),
-            Err(err) if err.code() == HRESULT::from_win32(ERROR_IO_INCOMPLETE.0) => Ok(None),
-            Err(err) => Err(err.into())
+        if matches!(&result, Err(err) if err.code() == HRESULT::from_win32(ERROR_IO_INCOMPLETE.0)) {
+            return Ok(None);
         }
+        // Failed and cancelled operations are terminal too. Retire the request
+        // before returning its error so the next report can start fresh.
+        self.pending = false;
+        result?;
+        Ok(Some(bytes_transferred as usize))
     }
 }
 
 impl<T> Drop for IoBuffer<T> {
     fn drop(&mut self) {
-        if self.pending && !self.get_result().is_ok_and(|result| result.is_some()) {
+        if self.pending && matches!(self.get_result(), Ok(None)) {
             if let Err(err) = self.cancel_io() {
                 warn!("Could not request cancellation of HID I/O: {err}");
             }
@@ -155,7 +168,7 @@ impl IoBuffer<Readable> {
                     Some(size) => {
                         trace!("Completed read operation (retrieved {} bytes)", size);
                         let mut data = &self.buffer[..size];
-                        if data[0] == 0x0 {
+                        if data.first() == Some(&0) {
                             data = &data[1..];
                         }
                         let mut copy_len = data.len();
@@ -168,11 +181,10 @@ impl IoBuffer<Readable> {
                             copy_len = buf.len();
                         }
                         buf[..copy_len].copy_from_slice(&data[..copy_len]);
-                        self.pending = false;
                         return Ok(copy_len);
                     }
-                    None => self.overlapped.wait_for_completion().await?
-                }
+                    None => self.overlapped.wait_for_completion().await?,
+                },
             }
         }
     }
@@ -187,9 +199,7 @@ impl IoBuffer<Writable> {
     }
 
     pub async fn write(&mut self, data: &[u8]) -> HidResult<()> {
-        self.wait_for_write_to_complete()
-            .await
-            .unwrap_or_else(|err| error!("Abandoned write failed: {err}"));
+        self.finish_abandoned().await?;
 
         trace!("Filling write buffer with data");
         let mut data_size = data.len();
@@ -226,7 +236,7 @@ impl IoBuffer<Feature> {
                 Some(buffer.as_mut_ptr() as *mut std::ffi::c_void),
                 buffer.len() as u32,
                 None,
-                Some(overlapped.as_raw_mut())
+                Some(overlapped.as_raw_mut()),
             )
         })
     }
@@ -242,7 +252,7 @@ impl IoBuffer<Feature> {
                 None,
                 0,
                 None,
-                Some(overlapped.as_raw_mut())
+                Some(overlapped.as_raw_mut()),
             )
         })
     }
@@ -259,19 +269,16 @@ impl IoBuffer<Feature> {
                         let data = &self.buffer[..size];
                         let copy_len = std::cmp::min(data.len(), buf.len());
                         buf[..copy_len].copy_from_slice(&data[..copy_len]);
-                        self.pending = false;
                         return Ok(copy_len);
                     }
-                    None => self.overlapped.wait_for_completion().await?
-                }
+                    None => self.overlapped.wait_for_completion().await?,
+                },
             }
         }
     }
 
     pub async fn write_feature_report(&mut self, buf: &[u8]) -> HidResult<()> {
-        self.wait_for_write_to_complete()
-            .await
-            .unwrap_or_else(|err| error!("Abandoned feature write failed: {err}"));
+        self.finish_abandoned().await?;
 
         trace!("Filling feature write buffer with data");
         let mut data_size = buf.len();
@@ -295,7 +302,7 @@ impl IoBuffer<Feature> {
 struct Overlapped {
     inner: *mut OVERLAPPED,
     event: HANDLE,
-    waiter: HandleWaiter
+    waiter: HandleWaiter,
 }
 
 impl Overlapped {
@@ -309,7 +316,7 @@ impl Overlapped {
                 ..Default::default()
             })),
             event,
-            waiter: HandleWaiter::new(event)
+            waiter: HandleWaiter::new(event),
         })
     }
 
@@ -324,7 +331,7 @@ impl Overlapped {
         match unsafe { WaitForSingleObject(self.event, timeout_ms) } {
             WAIT_OBJECT_0 => Ok(true),
             WAIT_TIMEOUT => Ok(false),
-            _ => Err(windows::core::Error::from_win32().into())
+            _ => Err(windows::core::Error::from_win32().into()),
         }
     }
 
@@ -353,8 +360,76 @@ impl Drop for Overlapped {
 
 #[cfg(test)]
 mod tests {
-    use super::Overlapped;
+    use super::{Device, IoBuffer, Overlapped, Readable, Writable};
+    use futures_lite::future::{block_on, poll_once};
+    use std::fs::File;
+    use std::io::{Read, Write};
+    use std::os::windows::io::FromRawHandle;
+    use std::sync::Arc;
+    use windows::core::{HSTRING, PCWSTR};
+    use windows::Win32::Storage::FileSystem::PIPE_ACCESS_DUPLEX;
+    use windows::Win32::System::Pipes::{CreateNamedPipeW, PIPE_REJECT_REMOTE_CLIENTS};
     use windows::Win32::System::Threading::SetEvent;
+
+    // Exercise real overlapped I/O without requiring a mouse or disrupting its driver.
+    fn pipe() -> (File, Arc<Device>) {
+        let path = HSTRING::from(format!(
+            r"\\.\pipe\openlogi-test-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        // SAFETY: The name lives through the call. The returned local pipe has one owner.
+        let server = unsafe { CreateNamedPipeW(&path, PIPE_ACCESS_DUPLEX, PIPE_REJECT_REMOTE_CLIENTS, 1, 4096, 4096, 0, None) };
+        assert!(!server.is_invalid(), "{}", std::io::Error::last_os_error());
+        // SAFETY: Transfer the valid, synchronous server handle to File exactly once.
+        let peer = unsafe { File::from_raw_handle(server.0) };
+        let device = Device::open(PCWSTR(path.as_ptr()), true, true).unwrap();
+        (peer, Arc::new(device))
+    }
+
+    #[test]
+    fn cancelled_write_allows_next_report() {
+        let (mut peer, device) = pipe();
+        // Exceed the pipe quota so the first write cannot finish before cancellation.
+        let mut writer = IoBuffer::<Writable>::new(device, 65536).unwrap();
+        assert!(block_on(poll_once(writer.write(&[1]))).is_none());
+        writer.cancel_io().unwrap();
+        assert!(writer.overlapped.completion_signaled(5000).unwrap());
+
+        assert!(block_on(poll_once(writer.write(&[2]))).is_none());
+        let mut report = vec![0; 65536];
+        peer.read_exact(&mut report).unwrap();
+        block_on(writer.wait_for_write_to_complete()).unwrap();
+        assert_eq!(report[0], 2);
+    }
+
+    #[test]
+    fn incomplete_read_resumes_without_losing_the_report() {
+        let (mut peer, device) = pipe();
+        let mut reader = IoBuffer::<Readable>::new(device, 8).unwrap();
+        let mut report = [0; 8];
+        assert!(block_on(poll_once(reader.read(&mut report))).is_none());
+        assert!(reader.pending);
+        peer.write_all(&[0, 7, 8]).unwrap();
+        assert!(reader.overlapped.completion_signaled(5000).unwrap());
+        assert_eq!(block_on(reader.read(&mut report)).unwrap(), 2);
+        assert_eq!(&report[..2], &[7, 8]);
+        assert!(!reader.pending);
+    }
+
+    #[test]
+    fn cancelled_read_allows_next_report() {
+        let (mut peer, device) = pipe();
+        let mut reader = IoBuffer::<Readable>::new(device, 8).unwrap();
+        let mut report = [0; 8];
+        assert!(block_on(poll_once(reader.read(&mut report))).is_none());
+        reader.cancel_io().unwrap();
+        assert!(reader.overlapped.completion_signaled(5000).unwrap());
+        block_on(reader.read(&mut report)).unwrap_err();
+        peer.write_all(&[7, 8]).unwrap();
+        assert_eq!(block_on(reader.read(&mut report)).unwrap(), 2);
+        assert_eq!(&report[..2], &[7, 8]);
+    }
 
     #[test]
     fn completion_stays_signaled_for_teardown_after_a_wait() {

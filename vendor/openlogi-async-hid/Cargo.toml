@@ -49,6 +49,9 @@ windows = { version = "0.61.1", features = [
     "Win32_Devices_DeviceAndDriverInstallation"
 ]}
 
+[target.'cfg(windows)'.dev-dependencies]
+windows = { version = "0.61.1", features = ["Win32_System_Pipes"] }
+
 [target."cfg(target_os = \"linux\")".dependencies]
 tokio = { version = "1", features = ["net"], optional = true }
 async-io = { version = "2", optional = true }
